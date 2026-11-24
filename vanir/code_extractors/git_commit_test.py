@@ -170,6 +170,31 @@ class GitCommitTest(parameterized.TestCase):
           'https://xy.z/test_repo/+/deadbeef',
           code_extractor_base.CommitDataFetchError,
       ),
+      (
+          'remote_looking_like_option',
+          '--some-git-option://xy.z/test_repo@deadbeef',
+          code_extractor_base.IncompatibleUrlError,
+      ),
+      (
+          'rev_looking_like_option',
+          'https://xy.z/some/test_repo@--some-git-option',
+          code_extractor_base.IncompatibleUrlError,
+      ),
+      (
+          'missing_scheme',
+          'xy.z/test_repo@deadbeef',
+          code_extractor_base.IncompatibleUrlError,
+      ),
+      (
+          'disallowed_scheme',
+          'submodule-pilot://xy.z/test_repo@deadbeef',
+          code_extractor_base.IncompatibleUrlError,
+      ),
+      (
+          'kernel_shortlink_disallowed_scheme',
+          '-http://git.kernel.org/linus/deadbeef',
+          code_extractor_base.IncompatibleUrlError,
+      ),
   )
   def test_init_with_invalid_url(self, url, exception_type):
     with self.assertRaises(exception_type):
@@ -180,6 +205,17 @@ class GitCommitTest(parameterized.TestCase):
           git_working_dir=self.create_tempdir().full_path,
           git_instead_ofs=[('https://xy.z', f'file://{self.git_repo_root}')],
       )
+
+  def test_init_does_not_run_command_passed_as_git_remote(self):
+    canary = os.path.join(self.create_tempdir().full_path, 'canary')
+    with self.assertRaises(code_extractor_base.IncompatibleUrlError):
+      git_commit.GitCommit(
+          url=f'--upload-pack=touch {canary} #@.',
+          git_path=self.git_bin,
+          git_exec_path=self.exec_path,
+          git_working_dir=self.create_tempdir().full_path,
+      )
+    self.assertFalse(os.path.exists(canary))
 
   def test_init_with_git_merge(self):
     # create a merge commit in the test repo

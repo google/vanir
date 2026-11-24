@@ -14,6 +14,17 @@ import tenacity
 from vanir.code_extractors import code_extractor_base
 
 
+_ALLOWED_URL_SCHEMES = frozenset({
+    'http',
+    'https',
+    'git',
+    'git+ssh',
+    'ssh',
+    'sso',
+    'file',
+})
+_HTTP_URL_SCHEMES = frozenset({'http', 'https'})
+
 # https://android.googlesource.com/platform/art/+/android14-security-release
 _GITILES_URL_PATTERN = re.compile(
     r'(?P<remote>[^:]+://[^/]+/.+)/\+/(refs/[^/]+/)?(?P<rev>[^/]+)/?'
@@ -23,7 +34,9 @@ _GITHUB_URL_PATTERN = re.compile(
     r'(?P<remote>[^:]+://[^/]*github.com/[^/]+/[^/]+)/commit/(?P<rev>[^/]+)'
 )
 # git+ssh://myserver.com/path/to/repo@fe4afbc9215e
-_NORMALIZED_URL_PATTERN = re.compile(r'(?P<remote>[^@]+)@(?P<rev>[^/]+)')
+_NORMALIZED_URL_PATTERN = re.compile(
+    r'(?P<remote>[^:]+://[^@]+)@(?P<rev>[^/]+)'
+)
 # git://myserver.com/some/repo/fe4afbc9215e
 _GENERIC_URL_PATTERN = re.compile(
     r'(?P<remote>[^:]+://[^/]+/.+)/(?P<rev>[^/]+)'
@@ -51,11 +64,16 @@ _CGIT_PATCH_FROM_PATTERN = re.compile(r'^From\s+(?P<rev>[0-9a-fA-F]{40})\b')
 @functools.cache
 def parse_url(url: str) -> Tuple[str, str]:
   """Extracts git remote and revision strings from a commit URL."""
+  scheme, sep, _ = url.partition('://')
+  if not sep or scheme not in _ALLOWED_URL_SCHEMES:
+    raise code_extractor_base.IncompatibleUrlError(
+        f'Unrecognized git URL: {url}'
+    )
   # Resolve git.kernel.org short URLs (e.g., <developer> like torvalds,
   # stable trees using this convention) to their full long URLs using
   # HTTP redirects. This is necessary because these short URLs cannot be
   # used for cloning or fetching directly as they lack the full repository path.
-  if _GIT_KERNEL_SHORT_PATTERN.fullmatch(url):
+  if scheme in _HTTP_URL_SCHEMES and _GIT_KERNEL_SHORT_PATTERN.fullmatch(url):
     try:
       req = urllib.request.Request(url, method='HEAD')
       with urllib.request.urlopen(req, timeout=10) as response:
@@ -73,7 +91,11 @@ def parse_url(url: str) -> Tuple[str, str]:
   ):
     match = pattern.fullmatch(url)
     if match:
-      return (match.group('remote'), match.group('rev'))
+      remote, rev = match.group('remote', 'rev')
+      remote_scheme, _, _ = remote.partition('://')
+      if remote_scheme not in _ALLOWED_URL_SCHEMES or rev.startswith('-'):
+        break
+      return (remote, rev)
   raise code_extractor_base.IncompatibleUrlError(f'Unrecognized git URL: {url}')
 
 
@@ -182,6 +204,7 @@ class GitCommit(code_extractor_base.Commit):
         '--filter=blob:none',
         '--no-tags',
         '--depth=2',
+        '--',
         self._remote,
         self._rev,
     ])

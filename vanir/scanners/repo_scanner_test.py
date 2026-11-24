@@ -9,14 +9,13 @@
 import multiprocessing.pool
 import os
 import subprocess
+from typing import Collection
 from unittest import mock
 
 from google.cloud import storage
 from vanir import file_path_utils
 from vanir import signature
-from vanir import vulnerability
 from vanir import vulnerability_manager
-from vanir.scanners import package_identifier
 from vanir.scanners import repo_scanner
 from vanir.scanners import scanner_base
 from vanir.scanners import target_selection_strategy
@@ -39,6 +38,18 @@ class StrEndsWith(str):
     return other.endswith(self)
 
 
+class SignatureBundleContainsIds:
+
+  def __init__(self, sign_ids: Collection[str]):
+    self._sign_ids = set(sign_ids)
+
+  def __eq__(self, other: object) -> bool:
+    if not isinstance(other, signature.SignatureBundle):
+      return False
+    bundle_sign_ids = {sign.signature_id for sign in other.signatures}
+    return bundle_sign_ids == self._sign_ids
+
+
 class RepoScannerTest(absltest.TestCase):
   def setUp(self):
     super().setUp()
@@ -46,7 +57,7 @@ class RepoScannerTest(absltest.TestCase):
     self._vuln_manager = vulnerability_manager.generate_from_json_string(
         resources.files('vanir').joinpath(_TEST_SIGNATURES_FILE).read_bytes())
     self._code_location = self.create_tempdir().full_path
-    self.enter_context(
+    self._mock_walk = self.enter_context(
         mock.patch.object(
             os,
             'walk',
@@ -90,14 +101,17 @@ class RepoScannerTest(absltest.TestCase):
 
     # autospeccing dataclass doesn't work (https://bugs.python.org/issue36580)
     signatures = self._vuln_manager.signatures
-    function_sig = [
+    self._function_sig = [
         s for s in signatures if isinstance(s, signature.FunctionSignature)
     ][0]
     line_sig = [
         s for s in signatures if isinstance(s, signature.LineSignature)
     ][0]
     self._mock_findings_fwk_base = {
-        function_sig: [signature.FunctionChunk(None, 'fwkbase1.java', '', 1)]}
+        self._function_sig: [
+            signature.FunctionChunk(None, 'fwkbase1.java', '', 1)
+        ]
+    }
     self._mock_stats_fwk_base = scanner_base.ScannedFileStats(1, 2)
     self._mock_findings_bt = {
         line_sig: [signature.LineChunk(None, 'bt1.java', '', [], [])]}
@@ -182,32 +196,83 @@ class RepoScannerTest(absltest.TestCase):
     self._mock_repo_run_res.stdout = '\n'.join(
         [f'{subdir} : {proj}' for subdir, proj in test_repo_map.items()]
     )
+    driver_finding = {
+        self._function_sig: [
+            signature.FunctionChunk(None, 'custom_uvc.c', '', 1)
+        ]
+    }
     self._mock_scan.side_effect = [
         (self._mock_findings_bt, self._mock_stats_bt),
         (self._mock_findings_fwk_base, self._mock_stats_fwk_base),
         ({}, scanner_base.ScannedFileStats(10, 10)),
         ({}, scanner_base.ScannedFileStats(10, 10)),
-        ({}, scanner_base.ScannedFileStats(10, 10)),
+        (driver_finding, scanner_base.ScannedFileStats(10, 10)),
     ]
 
-    scanner = repo_scanner.RepoScanner('Android', self._code_location)
-    with mock.patch.object(
-        package_identifier.PackageIdentifier,
-        'packages_for_repo',
-        side_effect=[
-            {'platform/packages/apps/Bluetooth'},  # packages/apps/Bluetooth
-            {'platform/frameworks/base'},  # framework/base
-            set(),  # other
-            {vulnerability.MetaPackage.ANDROID_KERNEL},  # kernel
-            set(),  # kernel/custom/drivers
-        ],
-    ) as mock_packages_for_repo:
-      # since there is one kernel repo, other unknown repos will be scanned
-      # as kernel repos.
-      _, stats, _ = scanner.scan(override_vuln_manager=self._vuln_manager)
-      self.assertEqual(mock_packages_for_repo.call_count, 5)
-    # scanned files: fwk 1, bt 3, unaffected/proj 10, kernel 10, drivers 10
-    # skipped: fwk 2, bt 4, unaffected/proj 10, kernel 10, drivers 10
+    def mock_walk(top, topdown=True, onerror=None, followlinks=False):
+      del topdown, onerror, followlinks  # Unused.
+      if top.endswith('/kernel'):
+        return [
+            (os.path.join(top, 'drivers/media/usb/uvc'), [], ['uvc_driver.c'])
+        ]
+      return [(top, [], ['file1', 'file2'])]
+
+    self._mock_walk.side_effect = mock_walk
+    scanner = repo_scanner.RepoScanner(
+        'Android', self._code_location, min_package_truncated_paths=1
+    )
+    # Since 'kernel' heuristically matches the Android kernel meta-package,
+    # unrecognized repos ('other', 'kernel_custom/drivers') are also scanned
+    # against kernel signatures.
+    findings, stats, _ = scanner.scan(override_vuln_manager=self._vuln_manager)
+
+    kernel_sig_ids = {
+        'ASB-A-111893654-8ead4b9c',
+        'ASB-A-111893654-2d607d27',
+    }
+    self._mock_scan.assert_has_calls([
+        mock.call(
+            StrEndsWith('packages/apps/Bluetooth'),
+            SignatureBundleContainsIds({'ASB-A-281018094-97ec235e'}),
+            target_selection_strategy.Strategy.TRUNCATED_PATH_MATCH,
+        ),
+        mock.call(
+            StrEndsWith('framework/base'),
+            SignatureBundleContainsIds({'ASB-A-281018094-2d96898e'}),
+            target_selection_strategy.Strategy.TRUNCATED_PATH_MATCH,
+        ),
+        mock.call(
+            StrEndsWith('kernel'),
+            SignatureBundleContainsIds(kernel_sig_ids),
+            target_selection_strategy.Strategy.TRUNCATED_PATH_MATCH,
+        ),
+        mock.call(
+            StrEndsWith('other'),
+            SignatureBundleContainsIds(kernel_sig_ids),
+            target_selection_strategy.Strategy.TRUNCATED_PATH_MATCH,
+        ),
+        mock.call(
+            StrEndsWith('kernel_custom/drivers'),
+            SignatureBundleContainsIds(kernel_sig_ids),
+            target_selection_strategy.Strategy.TRUNCATED_PATH_MATCH,
+        ),
+    ])
+    id_to_files = {
+        sig.signature_id: [chunk.target_file for chunk in finding]
+        for sig, finding in findings.items()
+    }
+    self.assertDictEqual(
+        id_to_files,
+        {
+            'ASB-A-281018094-2d96898e': ['packages/apps/Bluetooth/bt1.java'],
+            'ASB-A-111893654-8ead4b9c': [
+                'framework/base/fwkbase1.java',
+                'kernel_custom/drivers/custom_uvc.c',
+            ],
+        },
+    )
+    # scanned files: fwk 1, bt 3, kernel 10, unaffected/proj 10, drivers 10
+    # skipped: fwk 2, bt 4, kernel 10, unaffected/proj 10, drivers 10
     self.assertEqual(stats, scanner_base.ScannedFileStats(34, 36))
 
   def test_scan_with_pkg_agnostic_analysis(self):

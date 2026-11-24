@@ -228,17 +228,13 @@ class RepoScanner(scanner_base.ScannerBase):
         logging.info('Dir %s maps to %s', subdir, packages)
         packages_to_scan[subdir] = packages
 
-      if any(
-          pkg
-          for pkg in packages
-          if pkg is vulnerability.MetaPackage.ANDROID_KERNEL
-      ):
-        is_kernel_repo_existing = True
-        logging.info(
-            'Found kernel repo in: %s. All unrecognized repos will be scanned '
-            'against kernel signatures',
-            subdir,
-        )
+        if vulnerability.MetaPackage.ANDROID_KERNEL.value in packages:
+          is_kernel_repo_existing = True
+          logging.info(
+              'Found kernel repo in: %s. All unrecognized repos will be scanned'
+              ' against kernel signatures',
+              subdir,
+          )
     logging.info(
         '%d dirs did not map to known packages',
         len(subdirs_with_unknown_packages),
@@ -255,7 +251,9 @@ class RepoScanner(scanner_base.ScannerBase):
         # module repositories. We will try scanning all uknown repos with kernel
         # signatures. Note that this wouldn't necessarily download all files
         # unless the strategy is ALL_FILES.
-        packages_to_scan[subdir] = {vulnerability.MetaPackage.ANDROID_KERNEL}
+        packages_to_scan[subdir] = {
+            vulnerability.MetaPackage.ANDROID_KERNEL.value
+        }
       else:
         # Signatures will be tested against only their corresponding packages'
         # files. Thus, repositories with no matching package won't be considered

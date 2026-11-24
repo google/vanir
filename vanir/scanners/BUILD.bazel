@@ -182,13 +182,11 @@ py_test(
         "//vanir/testdata:test_signatures_json",
     ],
     deps = [
-        ":package_identifier",
         ":repo_scanner",
         ":scanner_base",
         ":target_selection_strategy",
         "//:file_path_utils",
         "//:signature",
-        "//:vulnerability",
         "//:vulnerability_manager",
         "@com_google_absl_py//absl/testing:absltest",
         "@com_google_absl_py//absl/testing:flagsaver",

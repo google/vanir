@@ -354,6 +354,84 @@ class DetectorCommonFlagsTest(parameterized.TestCase):
           ):
             detector_common_flags.generate_vuln_manager_from_flags()
 
+  @parameterized.named_parameters(
+      ('no_args', [], []),
+      (
+          'no_sensitive_flags',
+          ['--android_spl=2020-05-01', 'repo_scanner', 'Android', '/src'],
+          ['--android_spl=2020-05-01', 'repo_scanner', 'Android', '/src'],
+      ),
+      (
+          'value_in_same_arg',
+          ['--osv_api_key=test-key', 'repo_scanner', 'Android', '/src'],
+          ['--osv_api_key=[REDACTED]', 'repo_scanner', 'Android', '/src'],
+      ),
+      (
+          'value_in_next_arg',
+          ['--osv_api_key', 'test-key', 'repo_scanner', 'Android', '/src'],
+          ['--osv_api_key', '[REDACTED]', 'repo_scanner', 'Android', '/src'],
+      ),
+      (
+          'single_dash_flags',
+          ['-osv_api_key=test-key', '-osv_api_key', 'test-key'],
+          ['-osv_api_key=[REDACTED]', '-osv_api_key', '[REDACTED]'],
+      ),
+      (
+          'value_with_equal_signs',
+          ['--osv_api_key=test=key='],
+          ['--osv_api_key=[REDACTED]'],
+      ),
+      (
+          'value_looking_like_sensitive_flag',
+          ['--osv_api_key', '--osv_api_key', 'repo_scanner'],
+          ['--osv_api_key', '[REDACTED]', '[REDACTED]'],
+      ),
+      (
+          'flag_after_sensitive_flag_bound_to_other_flag',
+          ['--ignore_scan_path', '--osv_api_key', '--osv_api_key', 'test-key'],
+          ['--ignore_scan_path', '--osv_api_key', '[REDACTED]', '[REDACTED]'],
+      ),
+      (
+          'flag_after_sensitive_flag_with_extra_dash',
+          [
+              '--undefok=-osv_api_key',
+              '---osv_api_key',
+              '--osv_api_key',
+              'test-key',
+          ],
+          [
+              '--undefok=-osv_api_key',
+              '---osv_api_key',
+              '[REDACTED]',
+              '[REDACTED]',
+          ],
+      ),
+      (
+          'flag_after_positional_args',
+          ['repo_scanner', 'Android', '/src', '--osv_api_key=test-key'],
+          ['repo_scanner', 'Android', '/src', '--osv_api_key=[REDACTED]'],
+      ),
+      (
+          'flag_without_value',
+          ['repo_scanner', 'Android', '/src', '--osv_api_key'],
+          ['repo_scanner', 'Android', '/src', '--osv_api_key'],
+      ),
+      (
+          'args_resembling_sensitive_flags',
+          ['--osv_api_key_file=/src/key', 'osv_api_key', 'osv_api_key=value'],
+          ['--osv_api_key_file=/src/key', 'osv_api_key', 'osv_api_key=value'],
+      ),
+  )
+  def test_redact_sensitive_flag_values(self, args, expected_redacted_args):
+    self.assertEqual(
+        detector_common_flags.redact_sensitive_flag_values(args),
+        expected_redacted_args,
+    )
+
+  def test_sensitive_flags_are_defined(self):
+    for flag_name in detector_common_flags._SENSITIVE_FLAGS:
+      self.assertIn(flag_name, flags.FLAGS)
+
 
 if __name__ == '__main__':
   absltest.main()

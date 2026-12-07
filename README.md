@@ -765,7 +765,7 @@ meaning of each key is as follows:
   <tr>
    <td><strong><code>options</code></strong>
    </td>
-   <td>Explicitly passed command options
+   <td>Explicitly passed command options. Values of sensitive flags, such as <code>--osv_api_key</code>, are replaced with <code>[REDACTED]</code>.
    </td>
   </tr>
   <tr>

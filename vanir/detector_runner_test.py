@@ -18,6 +18,7 @@ import json
 import logging
 import os
 import re
+import sys
 from typing import Optional, Sequence, Tuple
 from unittest import mock
 import xml.etree.ElementTree as ET
@@ -678,6 +679,32 @@ class DetectorRunnerTest(absltest.TestCase):
         ],
     }]
     self.assertEqual(json_report['missing_patches'], expected_missing_patches)
+
+  def test_main_redacts_sensitive_flag_values_in_reports(self):
+    test_api_key = 'test-osv-api-key'
+    test_argv = [
+        'detector_runner',
+        f'--osv_api_key={test_api_key}',
+        'test_scanner',
+        _TEST_TARGET_ROOT,
+    ]
+    with flagsaver.flagsaver(
+        vulnerability_file_name=[self._test_vul_file.full_path],
+        report_file_name_prefix=self._report_file_prefix,
+    ):
+      with mock.patch.object(sys, 'argv', test_argv):
+        detector_runner.main(['', 'test_scanner', _TEST_TARGET_ROOT])
+
+    expected_options = (
+        f'--osv_api_key=[REDACTED] test_scanner {_TEST_TARGET_ROOT}'
+    )
+    json_report_text = self._json_report_file.read_text()
+    self.assertEqual(json.loads(json_report_text)['options'], expected_options)
+    self.assertNotIn(test_api_key, json_report_text)
+
+    html_report = self._html_report_file.read_text()
+    self.assertIn(expected_options, html_report)
+    self.assertNotIn(test_api_key, html_report)
 
   def test_main_fails_with_invalid_report_file_name(self):
     invalid_report_file_name_prefix = '/dev/null/foo/bar/report'

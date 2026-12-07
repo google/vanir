@@ -367,6 +367,13 @@ def _get_public_osv_url(osv_id: str) -> str:
   return osv_client.get_osv_url(osv_id)
 
 
+def _redacted_cmdline_options() -> str:
+  """Returns the command line options with sensitive flag values redacted."""
+  return ' '.join(
+      detector_common_flags.redact_sensitive_flag_values(sys.argv[1:])
+  )
+
+
 def _generate_json_report(
     report_file_name: str,
     report_book: reporter.ReportBook,
@@ -411,7 +418,7 @@ def _generate_json_report(
           source_patched_code += f'::{report.signature_target_function}()'
         finding_details['source_patched_code'] = source_patched_code
       details.append(finding_details)
-  json_report['options'] = ' '.join(sys.argv[1:])
+  json_report['options'] = _redacted_cmdline_options()
   json_report['covered_cves'] = covered_cves
   json_report['missing_patches'] = missing_patches
   with open(report_file_name, 'w', encoding='utf-8') as report_file:
@@ -485,7 +492,7 @@ def _generate_html_report(
       unpatched_cves=report_book.unpatched_cves,
       target_missing_patches=target_missing_patches,
       non_target_missing_patches=non_target_missing_patches,
-      options=' '.join(sys.argv[1:]),
+      options=_redacted_cmdline_options(),
       metadata=metadata,
       errors=stats.errors,
   )

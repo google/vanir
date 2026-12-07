@@ -175,6 +175,16 @@ _OVERWRITE_SPECS = flags.DEFINE_string(
     'OverwriteSpec format and examples.',
 )
 
+# Placeholder that replaces the value of a sensitive flag.
+_REDACTED_FLAG_VALUE = '[REDACTED]'
+
+# Names of the flags that carry secrets. Their values are redacted from the
+# command line args recorded in the reports, so any new flag that takes a
+# secret must be added here.
+_SENSITIVE_FLAGS = frozenset([
+    'osv_api_key',
+])
+
 
 def _android_spl_validator(spl: Optional[str]) -> bool:
   if not spl:
@@ -381,3 +391,43 @@ def generate_finding_filters_from_flags(
   versions = _PACKAGE_VERSIONS.value if _PACKAGE_VERSIONS.value else []
   filters.append(scanner_base.PackageVersionSpecificSignatureFilter(versions))
   return filters
+
+
+def redact_sensitive_flag_values(args: Sequence[str]) -> Sequence[str]:
+  """Redacts the values of sensitive flags from the given command line args.
+
+  Detector offerings record their command line args in the reports, which may
+  be shared with others. This function prevents secrets passed through the
+  flags listed in |_SENSITIVE_FLAGS|, such as API keys, from being exposed by
+  the reports.
+
+  Args:
+    args: the command line args to redact, e.g., sys.argv[1:].
+
+  Returns:
+    A copy of |args| where the value of each sensitive flag is replaced with a
+    placeholder. The value can be given either as '--flag=value' or as
+    '--flag value'.
+  """
+  redacted_args = []
+  redact_next_arg = False
+  for arg in args:
+    flag, separator, _ = arg.partition('=')
+    is_sensitive_flag = (
+        flag.startswith('-') and flag.lstrip('-') in _SENSITIVE_FLAGS
+    )
+    if redact_next_arg:
+      # |arg| is the value of the preceding sensitive flag.
+      redacted_args.append(_REDACTED_FLAG_VALUE)
+      # Keep redacting if |arg| is itself a sensitive flag without a value.
+      # absl may have parsed the preceding arg as something else, e.g., the
+      # value of another flag, in which case the next arg is the secret.
+      redact_next_arg = is_sensitive_flag and not separator
+      continue
+    if is_sensitive_flag:
+      if separator:
+        arg = f'{flag}={_REDACTED_FLAG_VALUE}'
+      else:
+        redact_next_arg = True
+    redacted_args.append(arg)
+  return redacted_args

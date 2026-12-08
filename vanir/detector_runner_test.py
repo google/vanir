@@ -447,6 +447,7 @@ class DetectorRunnerTest(absltest.TestCase):
                 'patch': _TEST_SOURCE,
                 'is_non_target_match': False,
                 'matched_signature': _TEST_SIGN_ID_1,
+                'source_patched_code': _TEST_TARGET_FILE,
             },
             {
                 'unpatched_code': (
@@ -705,6 +706,22 @@ class DetectorRunnerTest(absltest.TestCase):
     html_report = self._html_report_file.read_text()
     self.assertIn(expected_options, html_report)
     self.assertNotIn(test_api_key, html_report)
+
+  def test_main_marks_unpublished_osv_in_json_report(self):
+    unpublished_vul = copy.deepcopy(_TEST_VUL)
+    unpublished_vul['id'] = 'ASB-A-unpublished-9999'
+    unpublished_vul_file = self.create_tempfile(
+        content=json.dumps([unpublished_vul])
+    )
+    self.mock_vul['code'] = 5
+    with flagsaver.flagsaver(
+        vulnerability_file_name=[unpublished_vul_file.full_path],
+        report_file_name_prefix=self._report_file_prefix,
+    ):
+      detector_runner.main(['', 'test_scanner', _TEST_TARGET_ROOT])
+
+    json_report = json.loads(self._json_report_file.read_text())
+    self.assertEqual(json_report['missing_patches'][0]['OSV'], 'Not published.')
 
   def test_main_fails_with_invalid_report_file_name(self):
     invalid_report_file_name_prefix = '/dev/null/foo/bar/report'

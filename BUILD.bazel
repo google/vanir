@@ -192,6 +192,7 @@ py_library(
     name = "reporter",
     srcs = ["vanir/reporter.py"],
     deps = [
+        ":osv_client",
         ":vulnerability_manager",
         "//vanir/scanners:scanner_base",
         "@vanir_deps//typing_extensions",
@@ -485,6 +486,7 @@ py_test(
     size = "small",
     srcs = ["vanir/reporter_test.py"],
     deps = [
+        ":osv_client",
         ":reporter",
         ":vulnerability_manager",
         "@com_google_absl_py//absl/testing:absltest",

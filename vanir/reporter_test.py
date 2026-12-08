@@ -10,6 +10,7 @@ import dataclasses
 from unittest import mock
 
 from absl.testing import parameterized
+from vanir import osv_client
 from vanir import reporter
 from vanir import vulnerability_manager
 
@@ -190,6 +191,179 @@ class ReporterTest(parameterized.TestCase):
   )
   def test_from_simple_report_invalid(self, report_str):
     self.assertIsNone(reporter.Report.from_simple_report(report_str))
+
+  @parameterized.named_parameters(
+      dict(
+          testcase_name='target_file_only',
+          report=reporter.Report(
+              signature_id='sig-1',
+              signature_target_file='foo/bar.c',
+              signature_target_function='',
+              signature_source='https://example.com/patch',
+              unpatched_file='foo/bar.c',
+              unpatched_function_name='',
+              is_non_target_match=False,
+          ),
+          expected_detail={
+              'unpatched_code': 'foo/bar.c',
+              'patch': 'https://example.com/patch',
+              'is_non_target_match': False,
+              'matched_signature': 'sig-1',
+              'source_patched_code': 'foo/bar.c',
+          },
+      ),
+      dict(
+          testcase_name='target_prefixed_function',
+          report=reporter.Report(
+              signature_id='sig-2',
+              signature_target_file='foo/bar.c',
+              signature_target_function='vuln_fn',
+              signature_source='https://example.com/patch',
+              unpatched_file='vendor/pkg/foo/bar.c',
+              unpatched_function_name='vuln_fn',
+              is_non_target_match=False,
+          ),
+          expected_detail={
+              'unpatched_code': 'vendor/pkg/foo/bar.c::vuln_fn()',
+              'patch': 'https://example.com/patch',
+              'is_non_target_match': False,
+              'matched_signature': 'sig-2',
+              'source_patched_code': 'foo/bar.c::vuln_fn()',
+          },
+      ),
+      dict(
+          testcase_name='non_target_function',
+          report=reporter.Report(
+              signature_id='sig-3',
+              signature_target_file='foo/bar.c',
+              signature_target_function='orig_fn',
+              signature_source='https://example.com/patch',
+              unpatched_file='other/baz.c',
+              unpatched_function_name='copied_fn',
+              is_non_target_match=True,
+          ),
+          expected_detail={
+              'unpatched_code': 'other/baz.c::copied_fn()',
+              'patch': 'https://example.com/patch',
+              'is_non_target_match': True,
+              'matched_signature': 'sig-3',
+              'source_patched_code': 'foo/bar.c::orig_fn()',
+          },
+      ),
+      dict(
+          testcase_name='non_target_file_only',
+          report=reporter.Report(
+              signature_id='sig-4',
+              signature_target_file='foo/bar.c',
+              signature_target_function='',
+              signature_source='https://example.com/patch',
+              unpatched_file='other/baz.c',
+              unpatched_function_name='',
+              is_non_target_match=True,
+          ),
+          expected_detail={
+              'unpatched_code': 'other/baz.c',
+              'patch': 'https://example.com/patch',
+              'is_non_target_match': True,
+              'matched_signature': 'sig-4',
+              'source_patched_code': 'foo/bar.c',
+          },
+      ),
+  )
+  def test_build_json_report_always_emits_source_patched_code(
+      self, report, expected_detail
+  ):
+    mock_vul_manager = mock.create_autospec(
+        vulnerability_manager.VulnerabilityManager,
+        instance=True,
+        spec_set=True,
+    )
+    mock_vul_manager.sign_id_to_osv_id.return_value = 'ASB-A-100'
+    mock_vul_manager.osv_id_to_cve_ids.return_value = ['CVE-2024-0001']
+    report_book = reporter.ReportBook([report], mock_vul_manager)
+
+    result = reporter.build_json_report(
+        report_book=report_book,
+        covered_cves=('CVE-2024-0001', 'CVE-2024-0002'),
+        options='--flag=value',
+    )
+
+    self.assertEqual(
+        result,
+        {
+            'options': '--flag=value',
+            'covered_cves': ['CVE-2024-0001', 'CVE-2024-0002'],
+            'missing_patches': [{
+                'ID': 'ASB-A-100',
+                'CVE': ['CVE-2024-0001'],
+                'OSV': 'https://osv.dev/vulnerability/ASB-A-100',
+                'details': [expected_detail],
+            }],
+        },
+    )
+
+  def test_build_json_report_osv_url_resolver_and_zero_network(self):
+    mock_vul_manager = mock.create_autospec(
+        vulnerability_manager.VulnerabilityManager,
+        instance=True,
+        spec_set=True,
+    )
+    mock_vul_manager.sign_id_to_osv_id.return_value = 'ASB-A-200'
+    mock_vul_manager.osv_id_to_cve_ids.return_value = ['CVE-2024-0002']
+    report_book = reporter.ReportBook([self._test_report], mock_vul_manager)
+
+    with mock.patch.object(
+        osv_client, 'OsvClient', autospec=True, spec_set=True
+    ) as mock_osv_client:
+      default_report = reporter.build_json_report(
+          report_book=report_book, covered_cves=['CVE-2024-0002']
+      )
+      mock_osv_client.assert_not_called()
+
+    self.assertEqual(
+        default_report['missing_patches'][0]['OSV'],
+        'https://osv.dev/vulnerability/ASB-A-200',
+    )
+
+    custom_report = reporter.build_json_report(
+        report_book=report_book,
+        covered_cves=['CVE-2024-0002'],
+        osv_url_resolver=lambda osv_id: f'Not published ({osv_id})',
+    )
+    self.assertEqual(
+        custom_report['missing_patches'][0]['OSV'],
+        'Not published (ASB-A-200)',
+    )
+
+  @parameterized.named_parameters(
+      dict(testcase_name='empty_report_book', has_report=False),
+      dict(testcase_name='unmapped_osv_id', has_report=True),
+  )
+  def test_build_json_report_returns_empty_missing_patches(
+      self, has_report: bool
+  ):
+    mock_vul_manager = mock.create_autospec(
+        vulnerability_manager.VulnerabilityManager,
+        instance=True,
+        spec_set=True,
+    )
+    mock_vul_manager.sign_id_to_osv_id.return_value = None
+    mock_vul_manager.osv_id_to_cve_ids.return_value = []
+    reports = [self._test_report] if has_report else []
+    report_book = reporter.ReportBook(reports, mock_vul_manager)
+
+    result = reporter.build_json_report(
+        report_book=report_book, covered_cves=['CVE-2024-0001']
+    )
+
+    self.assertEqual(
+        result,
+        {
+            'options': '',
+            'covered_cves': ['CVE-2024-0001'],
+            'missing_patches': [],
+        },
+    )
 
 
 if __name__ == '__main__':

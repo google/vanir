@@ -389,38 +389,12 @@ def _generate_json_report(
   Returns:
     None
   """
-  json_report = collections.OrderedDict()
-  missing_patches = []
-  for osv_id in report_book.unpatched_vulnerabilities:
-    report_group = report_book.get_report_group(osv_id)  # pyrefly: ignore[bad-argument-type]
-    if not report_group:
-      continue
-    details = []
-    missing_patches.append({
-        'ID': osv_id,
-        'CVE': report_group.cve_ids,
-        'OSV': _get_public_osv_url(osv_id),
-        'details': details,
-    })
-    for report in report_group.reports:
-      unpatched_code = report.unpatched_file
-      if report.unpatched_function_name:
-        unpatched_code += f'::{report.unpatched_function_name}()'
-      finding_details = {
-          'unpatched_code': unpatched_code,
-          'patch': report.signature_source,
-          'is_non_target_match': report.is_non_target_match,
-          'matched_signature': report.signature_id,
-      }
-      if report.is_non_target_match:
-        source_patched_code = report.signature_target_file
-        if report.signature_target_function:
-          source_patched_code += f'::{report.signature_target_function}()'
-        finding_details['source_patched_code'] = source_patched_code
-      details.append(finding_details)
-  json_report['options'] = _redacted_cmdline_options()
-  json_report['covered_cves'] = covered_cves
-  json_report['missing_patches'] = missing_patches
+  json_report = reporter.build_json_report(
+      report_book=report_book,
+      covered_cves=covered_cves,
+      options=_redacted_cmdline_options(),
+      osv_url_resolver=_get_public_osv_url,
+  )
   with open(report_file_name, 'w', encoding='utf-8') as report_file:
     json.dump(json_report, report_file, indent=4)
 

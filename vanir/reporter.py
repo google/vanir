@@ -7,13 +7,15 @@
 """Reporter module for managing Vanir report data structures."""
 
 import collections
+from collections.abc import Callable, Mapping, Sequence
 import dataclasses
 import functools
 import itertools
 import re
-from typing import Optional, Sequence, Union
-from typing_extensions import Self
+from typing import Any, Optional, Union
 
+from typing_extensions import Self
+from vanir import osv_client
 from vanir import vulnerability_manager
 from vanir.scanners import scanner_base
 
@@ -224,3 +226,62 @@ def generate_reports(
           )
       )
   return reports
+
+
+def _format_code_location(file_path: str, function_name: str) -> str:
+  """Formats a file path with an optional function suffix."""
+  if function_name:
+    return file_path + _FUNC_SUFFIX_FORMAT.format(func_name=function_name)
+  return file_path
+
+
+def build_json_report(
+    report_book: ReportBook,
+    covered_cves: Sequence[str],
+    options: str = '',
+    osv_url_resolver: Callable[[str], str] = osv_client.get_osv_url,
+) -> Mapping[str, Any]:
+  """Builds a JSON-serializable report dict from a ReportBook.
+
+  Args:
+    report_book: A ReportBook containing all missing-patch findings.
+    covered_cves: A sequence of CVE IDs covered by the scan.
+    options: Command-line options string recorded in the report.
+    osv_url_resolver: Callable mapping an OSV ID to its report URL string.
+      Defaults to constructing the public osv.dev URL without network calls.
+
+  Returns:
+    A dictionary matching Vanir's JSON report schema with keys 'options',
+    'covered_cves', and 'missing_patches'.
+  """
+  missing_patches = []
+  for osv_id in report_book.unpatched_vulnerabilities:
+    if not osv_id:
+      continue
+    report_group = report_book.get_report_group(osv_id)
+    if not report_group:
+      continue
+    details = []
+    for report in report_group.reports:
+      details.append({
+          'unpatched_code': _format_code_location(
+              report.unpatched_file, report.unpatched_function_name
+          ),
+          'patch': report.signature_source,
+          'is_non_target_match': report.is_non_target_match,
+          'matched_signature': report.signature_id,
+          'source_patched_code': _format_code_location(
+              report.signature_target_file, report.signature_target_function
+          ),
+      })
+    missing_patches.append({
+        'ID': osv_id,
+        'CVE': list(report_group.cve_ids),
+        'OSV': osv_url_resolver(osv_id),
+        'details': details,
+    })
+  return {
+      'options': options,
+      'covered_cves': list(covered_cves),
+      'missing_patches': missing_patches,
+  }

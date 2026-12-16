@@ -161,6 +161,37 @@ class GitCommitTest(parameterized.TestCase):
 
   @parameterized.named_parameters(
       (
+          'github_dot_git',
+          'https://github.com/google/test_repo.git@',
+          'https://github.com/google/test_repo/commit/',
+      ),
+      (
+          'non_github_dot_git',
+          'https://git.example.com/test_repo.git@',
+          'https://git.example.com/test_repo.git@',
+      ),
+  )
+  def test_init_with_dot_git_url(self, input_prefix, expected_prefix):
+    commit = git_commit.GitCommit(
+        f'{input_prefix}{self.test_commit_id}',
+        git_path=self.git_bin,
+        git_exec_path=self.exec_path,
+        git_working_dir=self.create_tempdir().full_path,
+        git_instead_ofs=[
+            (
+                'https://github.com/google/test_repo.git',
+                f'file://{self.git_repo_dir}',
+            ),
+            (
+                'https://git.example.com/test_repo.git',
+                f'file://{self.git_repo_dir}',
+            ),
+        ],
+    )
+    self.assertEqual(commit.url, f'{expected_prefix}{self.test_commit_id}')
+
+  @parameterized.named_parameters(
+      (
           'no_rev',
           'https://xy.z/test_repo/+/',
           code_extractor_base.IncompatibleUrlError,

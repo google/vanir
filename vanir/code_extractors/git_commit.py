@@ -237,7 +237,8 @@ class GitCommit(code_extractor_base.Commit):
   def _normalize_url(self) -> str:
     # Validation is already done in __init__(), inside _parse_url().
     if 'github.com' in self._remote:
-      return f'{self._remote}/commit/{self._rev}'
+      remote = self._remote.removesuffix('.git')
+      return f'{remote}/commit/{self._rev}'
     return self._original_url
 
   def _fetch_raw_patch(self) -> str:

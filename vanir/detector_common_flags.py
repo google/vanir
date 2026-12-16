@@ -13,7 +13,6 @@ neither import this module nor directly use the flag values.
 """
 
 import datetime
-import os
 import re
 from typing import Optional, Sequence
 
@@ -127,6 +126,14 @@ _VULNERABILITY_FILE_NAMES = flags.DEFINE_multi_string(
     'that contains Vanir signatures. If specified, the vulnerability file '
     'content will be used instead of OSV. Can be specified multiple times to '
     'use signatures from multiple files.'
+)
+
+_VULNERABILITY_DIRECTORY_NAMES = flags.DEFINE_multi_string(
+    'vulnerability_directory_name', None, 'The name of a directory containing '
+    'OSV vulnerability files with Vanir signatures (e.g., 2026-01.json, '
+    '2026-02.json, 2026-03.json, etc.). All .json files under the directory '
+    'are used instead of OSV. Can be specified multiple times and combined '
+    'with --vulnerability_file_name.',
 )
 
 _TARGET_SELECTION_STRATEGY = flags.DEFINE_enum_class(
@@ -367,24 +374,36 @@ def generate_vuln_manager_from_flags(
   """Create and return vuln manager containing vulns from flags.
 
   Returns:
-    The |VulnerabilityManager| object containing the vulns found in files
-    specified in the flag, with the optional filter applied. Return None if
-    vulnerability_file_name flag was not set.
+    The |VulnerabilityManager| object containing the vulns found in files and
+    directories specified in the flags, with the optional filter applied.
+    Return None if neither vulnerability_file_name nor
+    vulnerability_directory_name flag was set.
+
+  Raises:
+    ValueError: if a vulnerability file or directory given in the flags is
+      invalid, or if all vulnerabilities are filtered out.
   """
   vulnerability_overwrite_specs = generate_overwrite_specs_from_flags()
   vulnerability_filters = generate_vulnerability_filters_from_flags()
 
-  if not _VULNERABILITY_FILE_NAMES.value:
+  if (
+      not _VULNERABILITY_FILE_NAMES.value
+      and not _VULNERABILITY_DIRECTORY_NAMES.value
+  ):
     return None
 
   vuln_managers = []
-  for vuln_file_name in _VULNERABILITY_FILE_NAMES.value:
-    vuln_file_path = os.path.abspath(vuln_file_name)
-    if not os.path.isfile(vuln_file_path):
-      raise ValueError(f'Failed to find vulnerability file at {vuln_file_path}')
+  for vuln_file_name in _VULNERABILITY_FILE_NAMES.value or []:
     vuln_managers.append(
         vulnerability_manager.generate_from_file(
-            vuln_file_path,
+            vuln_file_name,
+            vulnerability_overwrite_specs=vulnerability_overwrite_specs,
+        )
+    )
+  for vuln_directory_name in _VULNERABILITY_DIRECTORY_NAMES.value or []:
+    vuln_managers.append(
+        vulnerability_manager.generate_from_directory(
+            vuln_directory_name,
             vulnerability_overwrite_specs=vulnerability_overwrite_specs,
         )
     )

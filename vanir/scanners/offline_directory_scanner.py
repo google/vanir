@@ -66,7 +66,8 @@ class OfflineDirectoryScanner(scanner_base.ScannerBase):
   ]:
     if override_vuln_manager is None:
       raise ValueError(
-          f'{self.name()} requires at least one --vulnerability_file_name'
+          f'{self.name()} requires at least one --vulnerability_file_name or'
+          ' --vulnerability_directory_name'
       )
     vuln_manager = vulnerability_manager.generate_from_managers(
         [override_vuln_manager],

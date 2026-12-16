@@ -140,40 +140,69 @@ class SignGeneratorRunnerTest(absltest.TestCase):
   def test_validate_vuln_source_flags(self):
     self.assertFalse(sign_generator_runner._validate_vuln_source_flags(
         {'vulnerability_file_name': None, 'osv_ecosystem': None,
-         'osv_package': None, 'use_osv_android_kernel_vulns': False}
+         'osv_package': None, 'use_osv_android_kernel_vulns': False,
+         'vulnerability_directory_name': None}
     ))
     self.assertTrue(sign_generator_runner._validate_vuln_source_flags(
         {'vulnerability_file_name': None, 'osv_ecosystem': 'eco',
-         'osv_package': None, 'use_osv_android_kernel_vulns': False}
+         'osv_package': None, 'use_osv_android_kernel_vulns': False,
+         'vulnerability_directory_name': None}
     ))
     self.assertFalse(sign_generator_runner._validate_vuln_source_flags(
         {'vulnerability_file_name': None, 'osv_ecosystem': None,
-         'osv_package': ['pkg'], 'use_osv_android_kernel_vulns': False}
+         'osv_package': ['pkg'], 'use_osv_android_kernel_vulns': False,
+         'vulnerability_directory_name': None}
     ))
     self.assertFalse(sign_generator_runner._validate_vuln_source_flags(
         {'vulnerability_file_name': '/vul.json', 'osv_ecosystem': None,
-         'osv_package': None, 'use_osv_android_kernel_vulns': True}
+         'osv_package': None, 'use_osv_android_kernel_vulns': True,
+         'vulnerability_directory_name': None}
     ))
     self.assertFalse(sign_generator_runner._validate_vuln_source_flags(
         {'vulnerability_file_name': '/vul.json', 'osv_ecosystem': 'eco',
-         'osv_package': ['pkg'], 'use_osv_android_kernel_vulns': False}
+         'osv_package': ['pkg'], 'use_osv_android_kernel_vulns': False,
+         'vulnerability_directory_name': None}
     ))
     self.assertFalse(sign_generator_runner._validate_vuln_source_flags(
         {'vulnerability_file_name': None, 'osv_ecosystem': 'eco',
-         'osv_package': ['pkg'], 'use_osv_android_kernel_vulns': True}
+         'osv_package': ['pkg'], 'use_osv_android_kernel_vulns': True,
+         'vulnerability_directory_name': None}
     ))
 
     self.assertTrue(sign_generator_runner._validate_vuln_source_flags(
         {'vulnerability_file_name': '/vul.json', 'osv_ecosystem': None,
-         'osv_package': None, 'use_osv_android_kernel_vulns': False}
+         'osv_package': None, 'use_osv_android_kernel_vulns': False,
+         'vulnerability_directory_name': None}
     ))
     self.assertTrue(sign_generator_runner._validate_vuln_source_flags(
         {'vulnerability_file_name': None, 'osv_ecosystem': None,
-         'osv_package': None, 'use_osv_android_kernel_vulns': True}
+         'osv_package': None, 'use_osv_android_kernel_vulns': True,
+         'vulnerability_directory_name': None}
     ))
     self.assertTrue(sign_generator_runner._validate_vuln_source_flags(
         {'vulnerability_file_name': None, 'osv_ecosystem': 'eco',
-         'osv_package': ['pkg'], 'use_osv_android_kernel_vulns': False}
+         'osv_package': ['pkg'], 'use_osv_android_kernel_vulns': False,
+         'vulnerability_directory_name': None}
+    ))
+    self.assertTrue(sign_generator_runner._validate_vuln_source_flags(
+        {'vulnerability_file_name': None, 'osv_ecosystem': None,
+         'osv_package': None, 'use_osv_android_kernel_vulns': False,
+         'vulnerability_directory_name': '/vuls'}
+    ))
+    self.assertFalse(sign_generator_runner._validate_vuln_source_flags(
+        {'vulnerability_file_name': '/vul.json', 'osv_ecosystem': None,
+         'osv_package': None, 'use_osv_android_kernel_vulns': False,
+         'vulnerability_directory_name': '/vuls'}
+    ))
+    self.assertFalse(sign_generator_runner._validate_vuln_source_flags(
+        {'vulnerability_file_name': None, 'osv_ecosystem': 'eco',
+         'osv_package': None, 'use_osv_android_kernel_vulns': False,
+         'vulnerability_directory_name': '/vuls'}
+    ))
+    self.assertFalse(sign_generator_runner._validate_vuln_source_flags(
+        {'vulnerability_file_name': None, 'osv_ecosystem': None,
+         'osv_package': None, 'use_osv_android_kernel_vulns': True,
+         'vulnerability_directory_name': '/vuls'}
     ))
 
   @flagsaver.flagsaver(
@@ -275,6 +304,36 @@ class SignGeneratorRunnerTest(absltest.TestCase):
     mock_isfile.assert_called()
     args, _ = mock_isfile.call_args
     self.assertEndsWith(args[0], test_vul_file)
+
+  @flagsaver.flagsaver(store_signatures_in_legacy_location=True)
+  def test_main_with_designated_vul_directory(self):
+    test_vul_dir = self.create_tempdir()
+    test_vul_dir.create_file(
+        '2023-01.json', content=json.dumps([self.test_vuln])
+    )
+    output_file = self.create_tempfile('signatures.json')
+    mock_generate_from_directory = self.enter_context(
+        mock.patch.object(
+            vulnerability_manager,
+            'generate_from_directory',
+            autospec=True,
+            side_effect=vulnerability_manager.generate_from_directory,
+        )
+    )
+
+    with flagsaver.flagsaver(
+        vulnerability_directory_name=test_vul_dir.full_path,
+        signature_file_name=output_file.full_path,
+    ):
+      sign_generator_runner.main([])
+
+    mock_generate_from_directory.assert_called_once_with(
+        test_vul_dir.full_path,
+        store_signatures_in_legacy_location=True,
+    )
+    self.mock_generate_signatures.assert_called_once()
+    output_vulns = json.loads(output_file.read_text())
+    self.assertEqual([vul['id'] for vul in output_vulns], [_TEST_OSV_ID])
 
   @flagsaver.flagsaver(
       signature_file_name=_DESIGNATED_SIGNATURE_FILE_NAME,
@@ -382,6 +441,15 @@ class SignGeneratorRunnerTest(absltest.TestCase):
         content='bad_json_file_content', mode='wt')
     with flagsaver.flagsaver(vulnerability_file_name=test_vul_file):
       with self.assertRaises(json.JSONDecodeError):
+        sign_generator_runner.main([])
+
+  def test_main_with_designated_vul_directory_fails_with_invalid_directory(
+      self,
+  ):
+    with flagsaver.flagsaver(vulnerability_directory_name='/non/existing/dir'):
+      with self.assertRaisesRegex(
+          ValueError, 'Failed to find vulnerability directory at.*'
+      ):
         sign_generator_runner.main([])
 
   def test_main_fails_with_additional_args(self):

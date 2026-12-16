@@ -13,6 +13,12 @@ For example, to scan /test/source against all signatures in /vanir/sigs.json:
   ./detector_runner \
       --vulnerability_file_name=/vanir/sigs.json \
       offline_directory_scanner /test/source
+
+To scan /test/source against all signature JSON files under the /vanir/sigs/
+directory:
+  ./detector_runner \
+      --vulnerability_directory_name=/vanir/sigs/ \
+      offline_directory_scanner /test/source
 """
 
 import collections
@@ -55,6 +61,7 @@ flags.declare_key_flag('android_spl')
 flags.declare_key_flag('sign_target_path_filter')
 flags.declare_key_flag('sign_target_arch')
 flags.declare_key_flag('vulnerability_file_name')
+flags.declare_key_flag('vulnerability_directory_name')
 flags.declare_key_flag('target_selection_strategy')
 flags.declare_key_flag('ignore_scan_path')
 

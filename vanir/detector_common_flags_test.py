@@ -11,6 +11,7 @@
 """Tests for Detector Common Flags module."""
 
 import datetime
+import json
 import os
 import shutil
 from unittest import mock
@@ -26,6 +27,21 @@ from vanir.scanners import target_selection_strategy
 from absl.testing import absltest
 from absl.testing import parameterized
 
+_TEST_PLATFORM_VULN_FILE = (
+    file_path_utils.get_root_file_path('testdata/test_vulnerabilities_platform.json')
+)
+_TEST_KERNEL_VULN_FILE = (
+    file_path_utils.get_root_file_path('testdata/test_vulnerabilities_kernel.json')
+)
+
+# Vulnerability IDs in testdata/test_vulnerabilities_{platform,kernel}.json.
+_TEST_PLATFORM_VULN_IDS = ('ASB-A-202768292',)
+_TEST_KERNEL_VULN_IDS = (
+    'ASB-A-210498909',
+    'ASB-A-172999675',
+    'PUB-A-160818461',
+)
+
 
 class DetectorCommonFlagsTest(parameterized.TestCase):
   """Tests common Detector flags and their validators.
@@ -35,6 +51,15 @@ class DetectorCommonFlagsTest(parameterized.TestCase):
   flags. For the flags with validators, neither flagsaver nor parse() triggers
   the validator, so we expclicitly call validate_all_flags() for testing.
   """
+
+  def _create_vuln_dir_from_testdata(self, testdata_file: str) -> str:
+    """Creates a temp dir containing a copy of the given testdata file."""
+    vuln_dir = self.create_tempdir()
+    shutil.copyfile(
+        os.path.join(absltest.TEST_SRCDIR.value, testdata_file),
+        os.path.join(vuln_dir.full_path, os.path.basename(testdata_file)),
+    )
+    return vuln_dir.full_path
 
   @flagsaver.flagsaver
   def test_vuln_id_ignore_list(self):
@@ -219,6 +244,15 @@ class DetectorCommonFlagsTest(parameterized.TestCase):
       flags.FLAGS['sign_target_arch'].parse('nonexisting-arch')
 
   @flagsaver.flagsaver
+  def test_vulnerability_directory_name(self):
+    flags.FLAGS['vulnerability_directory_name'].parse('/foo/dir1')
+    flags.FLAGS['vulnerability_directory_name'].parse('/foo/dir2')
+    self.assertEqual(
+        ['/foo/dir1', '/foo/dir2'],
+        detector_common_flags._VULNERABILITY_DIRECTORY_NAMES.value,
+    )
+
+  @flagsaver.flagsaver
   def test_signature_ids(self):
     flags.FLAGS['signature_ids'].parse('SIG-1,SIG-2')
     self.assertCountEqual(
@@ -362,19 +396,18 @@ class DetectorCommonFlagsTest(parameterized.TestCase):
 
   @flagsaver.flagsaver(vulnerability_file_name=['dummy_file.json'])
   def test_generate_vuln_manager_from_flags_fails_when_all_filtered(self):
-    with mock.patch('os.path.isfile', return_value=True):
-      with mock.patch.object(vulnerability_manager, 'generate_from_file'):
-        with mock.patch.object(
-            vulnerability_manager, 'generate_from_managers'
-        ) as mock_gen:
-          mock_manager = mock.MagicMock()
-          mock_manager.vulnerabilities = []
-          mock_gen.return_value = mock_manager
+    with mock.patch.object(vulnerability_manager, 'generate_from_file'):
+      with mock.patch.object(
+          vulnerability_manager, 'generate_from_managers'
+      ) as mock_gen:
+        mock_manager = mock.MagicMock()
+        mock_manager.vulnerabilities = []
+        mock_gen.return_value = mock_manager
 
-          with self.assertRaisesRegex(
-              ValueError, 'All vulnerabilities were filtered out'
-          ):
-            detector_common_flags.generate_vuln_manager_from_flags()
+        with self.assertRaisesRegex(
+            ValueError, 'All vulnerabilities were filtered out'
+        ):
+          detector_common_flags.generate_vuln_manager_from_flags()
 
   @parameterized.named_parameters(
       ('no_args', [], []),
@@ -453,6 +486,82 @@ class DetectorCommonFlagsTest(parameterized.TestCase):
   def test_sensitive_flags_are_defined(self):
     for flag_name in detector_common_flags._SENSITIVE_FLAGS:
       self.assertIn(flag_name, flags.FLAGS)
+
+  @flagsaver.flagsaver
+  def test_generate_vuln_manager_from_flags_returns_none_without_flags(self):
+    self.assertIsNone(detector_common_flags.generate_vuln_manager_from_flags())
+
+  @flagsaver.flagsaver
+  def test_generate_vuln_manager_from_flags_with_directories(self):
+    flags.FLAGS['vulnerability_directory_name'].parse(
+        self._create_vuln_dir_from_testdata(_TEST_PLATFORM_VULN_FILE)
+    )
+    flags.FLAGS['vulnerability_directory_name'].parse(
+        self._create_vuln_dir_from_testdata(_TEST_KERNEL_VULN_FILE)
+    )
+
+    vuln_manager = detector_common_flags.generate_vuln_manager_from_flags()
+
+    self.assertIsNotNone(vuln_manager)
+    self.assertCountEqual(
+        [
+            vuln.id
+            for vuln in vuln_manager.get_vulnerabilities(ignore_filters=True)
+        ],
+        _TEST_PLATFORM_VULN_IDS + _TEST_KERNEL_VULN_IDS,
+    )
+
+  @flagsaver.flagsaver
+  def test_generate_vuln_manager_from_flags_with_files_and_directory(self):
+    flags.FLAGS['vulnerability_file_name'].parse(
+        os.path.join(absltest.TEST_SRCDIR.value, _TEST_PLATFORM_VULN_FILE)
+    )
+    flags.FLAGS['vulnerability_directory_name'].parse(
+        self._create_vuln_dir_from_testdata(_TEST_KERNEL_VULN_FILE)
+    )
+
+    vuln_manager = detector_common_flags.generate_vuln_manager_from_flags()
+
+    self.assertIsNotNone(vuln_manager)
+    self.assertCountEqual(
+        [
+            vuln.id
+            for vuln in vuln_manager.get_vulnerabilities(ignore_filters=True)
+        ],
+        _TEST_PLATFORM_VULN_IDS + _TEST_KERNEL_VULN_IDS,
+    )
+
+  @flagsaver.flagsaver
+  def test_generate_vuln_manager_from_flags_overwrites_older_duplicate(self):
+    with open(
+        os.path.join(absltest.TEST_SRCDIR.value, _TEST_PLATFORM_VULN_FILE),
+        'rt',
+        encoding='utf-8',
+    ) as testdata_file:
+      test_vuln = json.load(testdata_file)[0]
+    updated_modified_time = '2024-01-02T00:00:00Z'
+    stale_modified_time = '2024-01-01T00:00:00Z'
+    updated_vuln_dir = self.create_tempdir()
+    updated_vuln_dir.create_file(
+        '2023-01.json',
+        content=json.dumps([dict(test_vuln, modified=updated_modified_time)]),
+    )
+    stale_vuln_dir = self.create_tempdir()
+    stale_vuln_dir.create_file(
+        '2023-01.json',
+        content=json.dumps([dict(test_vuln, modified=stale_modified_time)]),
+    )
+    flags.FLAGS['vulnerability_directory_name'].parse(
+        updated_vuln_dir.full_path
+    )
+    flags.FLAGS['vulnerability_directory_name'].parse(stale_vuln_dir.full_path)
+
+    vuln_manager = detector_common_flags.generate_vuln_manager_from_flags()
+
+    self.assertIsNotNone(vuln_manager)
+    loaded_vulns = vuln_manager.get_vulnerabilities(ignore_filters=True)
+    self.assertLen(loaded_vulns, 1)
+    self.assertEqual(loaded_vulns[0].modified, updated_modified_time)
 
 
 if __name__ == '__main__':

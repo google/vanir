@@ -148,9 +148,10 @@ code extractor classes.
 
 Once the generated signatures are shipped to OSV, the signatures can be
 transparently retrieved by **Vanir Detector**. Users may also use custom
-signatures by passing a JSON-format signature file to Vanir Detector. This can
-be useful for providing signatures of vulnerabilities that are not publicly
-announced yet or those for closed-source system.
+signatures by passing JSON-format signature files, or directories containing
+such files, to Vanir Detector. This can be useful for providing signatures of
+vulnerabilities that are not publicly announced yet or those for closed-source
+system.
 
 The diagram below illustrates the macro-architecture of Vanir.
 
@@ -552,6 +553,17 @@ the signatures instead of the ones in OSV, you can pass the files by using the
       ...
 ```
 
+If your signatures are split across multiple JSON files in a directory (e.g.,
+`2026-01.json`, `2026-02.json`, `2026-03.json`, etc.), you can pass the
+directory by using the `vulnerability_directory_name` flag. Vanir loads all
+`.json` files under the directory:
+
+```posix-terminal
+./bazel-bin/detector_runner \
+      --vulnerability_directory_name ~/Downloads/vanir_sigs_android/ \
+      ...
+```
+
 
 #### Run Vanir Detector
 
@@ -578,8 +590,9 @@ consumer PC.
 > display all logs including DEBUG level messages.
 
 > [!TIP]
-> `--vulnerability_file_name `can be specified multiple times, and Vanir will
-> scan against all of the specified signatures.
+> `--vulnerability_file_name` and `--vulnerability_directory_name` can each be
+> specified multiple times and combined, and Vanir will scan against all of the
+> specified signatures.
 
 
 ##### Output

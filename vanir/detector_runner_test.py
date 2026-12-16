@@ -723,6 +723,21 @@ class DetectorRunnerTest(absltest.TestCase):
     json_report = json.loads(self._json_report_file.read_text())
     self.assertEqual(json_report['missing_patches'][0]['OSV'], 'Not published.')
 
+  def test_main_with_vul_directory(self):
+    test_vul_dir = self.create_tempdir()
+    test_vul_dir.create_file('2023-01.json', content=json.dumps([_TEST_VUL]))
+
+    with flagsaver.flagsaver(
+        vulnerability_directory_name=[test_vul_dir.full_path],
+        report_file_name_prefix=self._report_file_prefix,
+    ):
+      detector_runner.main(['', 'test_scanner', _TEST_TARGET_ROOT])
+
+    used_sign_ids = [
+        sign.signature_id for sign in self._mock_scan.call_args.args[1]
+    ]
+    self.assertCountEqual(used_sign_ids, [_TEST_SIGN_ID_1, _TEST_SIGN_ID_2])
+
   def test_main_fails_with_invalid_report_file_name(self):
     invalid_report_file_name_prefix = '/dev/null/foo/bar/report'
     with flagsaver.flagsaver(
@@ -739,6 +754,16 @@ class DetectorRunnerTest(absltest.TestCase):
     ):
       with self.assertRaisesRegex(
           ValueError, 'Failed to find vulnerability file at .*'
+      ):
+        detector_runner.main(['', 'test_scanner', _TEST_TARGET_ROOT])
+
+  def test_main_fails_with_nonexisting_vul_directory(self):
+    with flagsaver.flagsaver(
+        vulnerability_directory_name=['/never/existing/dir'],
+        report_file_name_prefix=self._report_file_prefix,
+    ):
+      with self.assertRaisesRegex(
+          ValueError, 'Failed to find vulnerability directory at .*'
       ):
         detector_runner.main(['', 'test_scanner', _TEST_TARGET_ROOT])
 

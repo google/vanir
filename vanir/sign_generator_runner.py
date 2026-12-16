@@ -35,25 +35,37 @@ _VULNERABILITY_FILE_NAME = flags.DEFINE_string(
     'containing a list of vulnerabilities, and each vulnerability should be '
     'compatible with OSV schema (https://ossf.github.io/osv-schema/).')
 
+_VULNERABILITY_DIRECTORY_NAME = flags.DEFINE_string(
+    'vulnerability_directory_name', None,
+    'Generating signatures based on a local directory of vulnerability files '
+    'instead of vulnerabilities in OSV. Each .json file under the directory '
+    'should contain a list of vulnerabilities, and each '
+    'vulnerability should be compatible with OSV schema '
+    '(https://ossf.github.io/osv-schema/).',
+)
+
 _OSV_ECOSYSTEM = flags.DEFINE_string(
     'osv_ecosystem', None,
     'Name of the OSV ecosystem to generate signatures for, e.g. "Android". '
-    'Incompatible with --vulnerability_file_name or '
-    '--use_osv_android_kernel_vulns.')
+    'Incompatible with --vulnerability_file_name, '
+    '--vulnerability_directory_name, or --use_osv_android_kernel_vulns.',
+)
 
 _OSV_PACKAGES = flags.DEFINE_multi_string(
     'osv_package', None,
     'Name of the OSV package to generate signatures for, e.g. '
     '"platform/frameworks/base". Also need to specify osv_ecosystem. '
     'Can be specified multiple times to get vulns from multiple packages. '
-    'Incompatible with --vulnerability_file_name or '
-    '--use_osv_android_kernel_vulns.')
+    'Incompatible with --vulnerability_file_name, '
+    '--vulnerability_directory_name, or --use_osv_android_kernel_vulns.',
+)
 
 _USE_OSV_ANDROID_KERNEL = flags.DEFINE_bool(
     'use_osv_android_kernel_vulns', False,
     'Shortcut flag to use all OSV Android kernel as the source of vulns to '
     'generate signatures for. Incompatible with --vulnerability_file_name, '
-    '--osv_ecosystem, or --osv_package.')
+    '--vulnerability_directory_name, --osv_ecosystem, or --osv_package.',
+)
 
 _DEPRECATED_SIGNATURES = flags.DEFINE_multi_string(
     'deprecated_signatures', None,
@@ -141,7 +153,9 @@ _FLAG_ERROR_MESSAGE = (
     ' 3) --osv_ecosystem and --osv_package: generate signatures for the '
     'designated package of the designated ecosystem in OSV.\n'
     ' 4) --use_osv_android_kernel_vulns: generate signatures for the latest '
-    'Android kernel vulnerabilities in OSV'
+    'Android kernel vulnerabilities in OSV.\n'
+    ' 5) --vulnerability_directory_name: generate signatures for the '
+    'vulnerabilities listed in the .json files under the designated directory.'
 )
 _DRIVER_FILE_PATTERN = re.compile(r'drivers/.*')
 
@@ -149,6 +163,7 @@ _DRIVER_FILE_PATTERN = re.compile(r'drivers/.*')
 def _validate_vuln_source_flags(flags_to_check: dict[str, str]) -> bool:
   source_flags = (
       'vulnerability_file_name',
+      'vulnerability_directory_name',
       'osv_ecosystem',
       'use_osv_android_kernel_vulns')
   only_one_source = 1 == sum(1 for flag in source_flags if flags_to_check[flag])
@@ -261,6 +276,11 @@ def main(argv: Sequence[str]) -> None:
         vuln_file_path,
         store_signatures_in_legacy_location=legacy_signatures,
     )
+  elif _VULNERABILITY_DIRECTORY_NAME.value:
+    vuln_manager = vulnerability_manager.generate_from_directory(
+        _VULNERABILITY_DIRECTORY_NAME.value,
+        store_signatures_in_legacy_location=legacy_signatures,
+    )
   elif _USE_OSV_ANDROID_KERNEL.value:
     vuln_manager = vulnerability_manager.generate_from_osv(
         ecosystem='Android',
@@ -319,7 +339,7 @@ def main(argv: Sequence[str]) -> None:
 if __name__ == '__main__':
   flags.register_multi_flags_validator(
       [_VULNERABILITY_FILE_NAME, _OSV_ECOSYSTEM, _OSV_PACKAGES,
-       _USE_OSV_ANDROID_KERNEL],
+       _USE_OSV_ANDROID_KERNEL, _VULNERABILITY_DIRECTORY_NAME],
       _validate_vuln_source_flags,
       message=_FLAG_ERROR_MESSAGE
   )

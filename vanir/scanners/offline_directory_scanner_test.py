@@ -41,7 +41,7 @@ class OfflineDirectoryScannerTest(absltest.TestCase):
     with self.assertRaisesRegex(
         ValueError,
         r'offline_directory_scanner requires at least one '
-        r'--vulnerability_file_name'):
+        r'--vulnerability_file_name or --vulnerability_directory_name'):
       offline_directory_scanner.OfflineDirectoryScanner(
           self._code_location).scan()
 

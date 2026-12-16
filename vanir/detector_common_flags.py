@@ -148,11 +148,12 @@ _INCLUDE_DEPRECATED_SIGNATURES = flags.DEFINE_bool(
 )
 
 _IGNORE_SCAN_PATHS = flags.DEFINE_multi_string(
-    'ignore_scan_path', None,
+    'ignore_scan_path',
+    None,
     'Any matches in files within this path will be ignored. For example, if '
-    'you don\'t care about files under packages/apps/Bluetooth, specify '
+    "you don't care about files under packages/apps/Bluetooth, specify "
     '--ignore_scan_path=packages/apps/Bluetooth/. Can be specified '
-    'multiple times to ignore multiple paths.'
+    'multiple times to ignore multiple paths. The path must not be empty.',
 )
 
 _PACKAGE_VERSIONS = flags.DEFINE_multi_string(
@@ -207,6 +208,17 @@ def _sign_target_path_filter_validator(
       return False
   return True
 
+
+def _ignore_scan_path_validator(
+    ignore_scan_paths: Optional[Sequence[str]],
+) -> bool:
+  if not ignore_scan_paths:
+    return True
+  # An empty path is a prefix of every file path, so it would ignore the
+  # findings in all files.
+  return all(ignore_scan_paths)
+
+
 flags.mark_flags_as_mutual_exclusive([
     _ANDROID_SPL,
     _ANDROID_SPL_RELATIVE_MONTHS,
@@ -223,6 +235,15 @@ flags.register_validator(
     'sign_target_path_filter',
     _sign_target_path_filter_validator,
     message='--sign_target_path_filter must be a valid regular expression.',
+)
+
+flags.register_validator(
+    'ignore_scan_path',
+    _ignore_scan_path_validator,
+    message=(
+        '--ignore_scan_path must not be empty. An empty path matches every'
+        ' file, so all findings would be ignored.'
+    ),
 )
 
 

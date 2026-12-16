@@ -253,6 +253,28 @@ class DetectorCommonFlagsTest(parameterized.TestCase):
     with self.assertRaises(flags.IllegalFlagValueError):
       flags.FLAGS['target_selection_strategy'].parse(test_strategy)
 
+  @flagsaver.flagsaver
+  def test_ignore_scan_path(self):
+    flags.FLAGS['ignore_scan_path'].parse('path1')
+    flags.FLAGS['ignore_scan_path'].parse('path2/3')
+    self.assertEqual(
+        ['path1', 'path2/3'], detector_common_flags._IGNORE_SCAN_PATHS.value
+    )
+    flags.FLAGS.validate_all_flags()
+
+  @parameterized.named_parameters(
+      ('only_path', ['']),
+      ('first_path', ['', 'path1']),
+      ('last_path', ['path1', '']),
+  )
+  @flagsaver.flagsaver
+  def test_ignore_scan_path_fails_with_empty_path(self, paths):
+    flags.FLAGS['ignore_scan_path'].parse(paths)
+    with self.assertRaisesRegex(
+        flags.IllegalFlagValueError, '--ignore_scan_path must not be empty'
+    ):
+      flags.FLAGS.validate_all_flags()
+
   @flagsaver.flagsaver(
       vuln_id_ignore_list=['ASB-A-1111', 'CVE-2020-1234'],
       vuln_id_allowed_prefix='ASB-A-',
